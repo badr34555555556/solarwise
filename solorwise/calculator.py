@@ -1,73 +1,123 @@
-"""Pure scenario arithmetic. No tariff, solar-generation or financial model."""
+"""
+calculator.py - The maths behind the SolarWise savings calculator.
+
+This file has NO Streamlit code. It only does calculations.
+Keeping the maths separate makes it easy to test (see tests/test_calculator.py).
+
+IMPORTANT: These are simple, scenario-based educational estimates.
+They are NOT real predictions of solar output, tariffs or guaranteed savings.
+"""
 
 from dataclasses import dataclass
-from math import isfinite
-from numbers import Real
+
+# Upper limits used only to catch typing mistakes (for example an extra zero).
+# They are not real-world limits on bills or system prices.
+MAX_MONTHLY_BILL = 100_000.0       # RM
+MAX_INSTALLATION_COST = 5_000_000.0  # RM
+
+# Number of years shown in the cumulative savings chart.
+DEFAULT_YEARS = 20
 
 
-# Educational guardrails, not Malaysian market prices or technical limits.
-MAX_MONTHLY_BILL = 100_000.0
-MAX_INSTALLATION_COST = 10_000_000.0
-HORIZON_YEARS = 20
+@dataclass
+class SolarResult:
+    """A simple box that holds all the calculator outputs together."""
 
-
-@dataclass(frozen=True)
-class SolarScenario:
     monthly_bill: float
     installation_cost: float
     reduction_percentage: float
     monthly_savings: float
     new_monthly_bill: float
     annual_savings: float
-    simple_payback_years: float | None
-
-    def cumulative_savings(self, years: int = HORIZON_YEARS) -> list[float]:
-        """Gross savings at year 0 through ``years``; cost is not deducted."""
-        if isinstance(years, bool) or not isinstance(years, int) or not 0 <= years <= 100:
-            raise ValueError("Years must be a whole number from 0 to 100.")
-        return [self.annual_savings * year for year in range(years + 1)]
+    payback_years: float | None  # None means "not applicable" (no savings)
 
 
-def _validate_number(name: str, value: float, maximum: float) -> float:
-    if isinstance(value, bool) or not isinstance(value, Real):
-        raise ValueError(f"{name} must be a number.")
-    try:
-        value = float(value)
-    except (OverflowError, ValueError) as error:
-        raise ValueError(f"{name} must be a finite number.") from error
-    if not isfinite(value):
-        raise ValueError(f"{name} must be a finite number.")
-    if not 0 <= value <= maximum:
-        raise ValueError(f"{name} must be between 0 and {maximum:,.0f}.")
-    return value
-
-
-def calculate_solar_savings(
-    monthly_bill: float,
-    installation_cost: float,
-    reduction_percentage: float,
-) -> SolarScenario:
-    """Calculate the user's hypothetical bill reduction with validated inputs.
-
-    No positive savings means payback is not applicable, even with zero cost.
-    Zero cost with positive savings gives an arithmetic payback of zero years.
+def validate_inputs(monthly_bill: float, installation_cost: float,
+                    reduction_percentage: float) -> list[str]:
     """
-    bill = _validate_number("Monthly bill", monthly_bill, MAX_MONTHLY_BILL)
-    cost = _validate_number("Installation cost", installation_cost, MAX_INSTALLATION_COST)
-    reduction = _validate_number("Bill reduction", reduction_percentage, 100)
-    monthly_savings = bill * (reduction / 100)
+    Check the inputs and return a list of problems.
+    An empty list means everything is fine.
+    """
+    errors = []
+
+    if monthly_bill < 0:
+        errors.append("Monthly electricity bill cannot be negative.")
+    elif monthly_bill > MAX_MONTHLY_BILL:
+        errors.append(
+            f"Monthly bill above RM{MAX_MONTHLY_BILL:,.0f} looks unusual. "
+            "Please check the number."
+        )
+
+    if installation_cost < 0:
+        errors.append("Installation cost cannot be negative.")
+    elif installation_cost > MAX_INSTALLATION_COST:
+        errors.append(
+            f"Installation cost above RM{MAX_INSTALLATION_COST:,.0f} looks unusual. "
+            "Please check the number."
+        )
+
+    if not 0 <= reduction_percentage <= 100:
+        errors.append("Bill reduction percentage must be between 0 and 100.")
+
+    return errors
+
+
+def calculate_savings(monthly_bill: float, installation_cost: float,
+                      reduction_percentage: float) -> SolarResult:
+    """
+    Run the four simple formulas.
+
+    Raises ValueError if the inputs are invalid (negative, out of range).
+    """
+    errors = validate_inputs(monthly_bill, installation_cost, reduction_percentage)
+    if errors:
+        raise ValueError(" ".join(errors))
+
+    # 1. How much money is saved each month
+    monthly_savings = monthly_bill * reduction_percentage / 100
+
+    # 2. What the new bill will be
+    new_monthly_bill = monthly_bill - monthly_savings
+
+    # 3. Savings over one year (12 months)
     annual_savings = monthly_savings * 12
-    # Very small positive inputs can underflow or create an infinite quotient.
-    # Such a scenario has no representable finite payback.
-    payback = cost / annual_savings if annual_savings > 0 else None
-    if payback is not None and not isfinite(payback):
-        payback = None
-    return SolarScenario(
-        monthly_bill=bill,
-        installation_cost=cost,
-        reduction_percentage=reduction,
+
+    # 4. Simple payback: how many years of savings pay back the cost.
+    #    If there are no savings, payback is "not applicable" (None).
+    if annual_savings > 0:
+        payback_years = installation_cost / annual_savings
+    else:
+        payback_years = None
+
+    return SolarResult(
+        monthly_bill=monthly_bill,
+        installation_cost=installation_cost,
+        reduction_percentage=reduction_percentage,
         monthly_savings=monthly_savings,
-        new_monthly_bill=bill - monthly_savings,
+        new_monthly_bill=new_monthly_bill,
         annual_savings=annual_savings,
-        simple_payback_years=payback,
+        payback_years=payback_years,
     )
+
+
+def cumulative_savings(annual_savings: float, years: int = DEFAULT_YEARS) -> list[float]:
+    """
+    Total savings at the end of each year: year 0, year 1, ... year N.
+
+    Example: annual_savings = 1200, years = 3  ->  [0, 1200, 2400, 3600]
+
+    Note: this assumes savings stay the same every year. In real life,
+    tariffs change and solar panels slowly produce less (degradation).
+    """
+    if years < 0:
+        raise ValueError("Years cannot be negative.")
+    return [annual_savings * year for year in range(years + 1)]
+
+
+def format_payback(payback_years: float | None) -> str:
+    """Turn the payback number into friendly text for the website."""
+    if payback_years is None:
+        return "Not applicable (no savings)"
+    if payback_years == 0:
+        return "0 years (no upfront cost entered)"
+    return f"{payback_years:.1f} years"

@@ -1,450 +1,478 @@
-"""SolarWise: a beginner-friendly, educational Streamlit application."""
+"""
+app.py - The SolarWise website (Streamlit).
 
-from html import escape
-from pathlib import Path
-from urllib.parse import urlparse
+Run it with:   uv run streamlit run app.py
 
+How this file is organised:
+  1. Page setup and styling
+  2. Small helper functions (cards, charts)
+  3. One function per page (home, calculator, education, quiz, about)
+  4. Navigation that connects the pages
+"""
+
+import plotly.graph_objects as go
 import streamlit as st
 
+import content
 from calculator import (
-    HORIZON_YEARS, MAX_INSTALLATION_COST, MAX_MONTHLY_BILL,
-    calculate_solar_savings,
-)
-from charts import cumulative_savings_chart, monthly_bill_chart
-from content import (
-    BENEFITS, COMMUNITY_SOLUTIONS, COST_FACTORS, ENERGY_HABITS, INSTAGRAM_URL,
-    LIMITATIONS, MYTHS, QUIZ, SOLAR_LIMITS, SOLAR_STEPS, SOURCE_REVIEW_DATE, SOURCES,
+    DEFAULT_YEARS,
+    calculate_savings,
+    cumulative_savings,
+    format_payback,
+    validate_inputs,
 )
 
-ROOT = Path(__file__).parent
-PAGES = ["Home", "Solar Calculator", "Clean Energy Education", "About / Methodology"]
-
+# ---------------------------------------------------------------------------
+# 1. Page setup and styling
+# ---------------------------------------------------------------------------
 st.set_page_config(
-    page_title="SolarWise · Solar Savings & Awareness Tool",
+    page_title="SolarWise – Solar Savings & Awareness Tool",
     page_icon="☀️",
     layout="wide",
-    initial_sidebar_state="collapsed",
+)
+
+GREEN = "#15803D"
+DARK_GREEN = "#14532D"
+YELLOW = "#FACC15"
+DARK = "#1F2937"
+
+# Simple CSS for cards and the hero banner. No external fonts or images.
+st.markdown(
+    f"""
+    <style>
+    .block-container {{ padding-top: 2.5rem; max-width: 1100px; }}
+    .hero {{
+        background: linear-gradient(135deg, {DARK_GREEN} 0%, {GREEN} 60%, #65A30D 100%);
+        color: #FFFFFF; border-radius: 20px; padding: 2.5rem 2rem; margin-bottom: 1.5rem;
+    }}
+    .hero h1 {{ color: #FFFFFF; font-size: 2.4rem; margin: 0 0 .5rem 0; line-height: 1.2; }}
+    .hero p {{ color: #F0FDF4; font-size: 1.1rem; max-width: 680px; margin: 0; }}
+    .hero .tag {{
+        display: inline-block; background: {YELLOW}; color: {DARK};
+        font-weight: 700; padding: .25rem .8rem; border-radius: 999px;
+        font-size: .85rem; margin-bottom: 1rem;
+    }}
+    .card {{
+        background: #FFFFFF; border: 1px solid #D1FAE5; border-radius: 16px;
+        padding: 1.2rem 1.3rem; height: 100%;
+        box-shadow: 0 1px 3px rgba(0,0,0,.05);
+    }}
+    .card h3 {{ font-size: 1.1rem; margin: .3rem 0 .4rem 0; color: {DARK_GREEN}; }}
+    .card p {{ margin: 0; color: #374151; font-size: .95rem; }}
+    .card .icon {{ font-size: 1.8rem; }}
+    .card .small {{ color: #6B7280; font-size: .85rem; margin-top: .5rem; }}
+    .step-num {{
+        display: inline-block; width: 2rem; height: 2rem; line-height: 2rem;
+        text-align: center; border-radius: 50%; background: {YELLOW};
+        color: {DARK}; font-weight: 700; margin-bottom: .4rem;
+    }}
+    .placeholder {{
+        border: 2px dashed #F59E0B; background: #FFFBEB; color: #78350F;
+        border-radius: 12px; padding: 1rem; font-weight: 500;
+    }}
+    .formula {{
+        background: {DARK}; color: #F9FAFB; border-radius: 12px;
+        padding: 1rem 1.2rem; font-family: monospace; font-size: .95rem; line-height: 1.8;
+    }}
+    @media (max-width: 640px) {{
+        .hero {{ padding: 1.6rem 1.2rem; }}
+        .hero h1 {{ font-size: 1.7rem; }}
+    }}
+    </style>
+    """,
+    unsafe_allow_html=True,
 )
 
 
-def navigate(page: str) -> None:
-    """A button callback can safely change navigation before the next rerun."""
-    st.session_state["page"] = page
-
-
-def money(value: float) -> str:
-    return f"RM {value:,.2f}"
-
-
-def source_note(*keys: str) -> None:
-    links = [f"[{SOURCES[key][0]}]({SOURCES[key][1]})" for key in keys]
-    st.caption("Sources: " + " · ".join(links))
-
-
-def page_heading(kicker: str, title: str, description: str) -> None:
-    st.html(f'<p class="eyebrow">{escape(kicker)}</p>')
-    st.title(title)
-    st.html(f'<p class="section-intro">{escape(description)}</p>')
-
-
-def sdg_banner(title: str, text: str) -> None:
-    st.html(
-        '<section class="sdg-banner"><div class="sdg-number" aria-label="Goal 7">7</div>'
-        f'<div><h3>{escape(title)}</h3><p>{escape(text)}</p></div></section>'
+# ---------------------------------------------------------------------------
+# 2. Helper functions
+# ---------------------------------------------------------------------------
+def card(icon: str, title: str, text: str, small: str = "") -> None:
+    """Draw one rounded information card."""
+    small_html = f'<div class="small">{small}</div>' if small else ""
+    st.markdown(
+        f'<div class="card"><div class="icon">{icon}</div>'
+        f"<h3>{title}</h3><p>{text}</p>{small_html}</div>",
+        unsafe_allow_html=True,
     )
 
 
-def campaign_section() -> None:
-    st.subheader("From your feed to a brighter future")
-    st.write(
-        "This tool supports our SDG 7 Instagram awareness campaign: explore a rooftop "
-        "solar scenario, learn about energy access beyond cities, and choose an "
-        "electricity-saving habit to share."
+def rm(value: float) -> str:
+    """Format a number as Malaysian Ringgit, e.g. RM1,234.50"""
+    return f"RM{value:,.2f}"
+
+
+def bill_chart(before: float, after: float) -> go.Figure:
+    """Bar chart: monthly bill before vs after solar."""
+    fig = go.Figure(
+        go.Bar(
+            x=["Before solar", "After solar (estimate)"],
+            y=[before, after],
+            marker_color=["#6B7280", GREEN],
+            text=[rm(before), rm(after)],
+            textposition="outside",
+        )
     )
-    # Only a verified Instagram address should be enabled. There is no Instagram API.
-    parsed = urlparse(INSTAGRAM_URL or "")
-    valid_url = (
-        parsed.scheme == "https"
-        and parsed.hostname in {"instagram.com", "www.instagram.com"}
-        and parsed.username is None
-        and parsed.password is None
-        and bool(parsed.path.strip("/"))
-        and not parsed.query
-        and not parsed.fragment
+    fig.update_layout(
+        title="Monthly bill: before vs after",
+        yaxis_title="RM per month",
+        yaxis_range=[0, max(before, 1) * 1.25],
+        height=360,
+        margin=dict(t=50, b=30, l=10, r=10),
+        plot_bgcolor="white",
     )
-    if valid_url:
-        st.link_button("Visit Our Instagram Campaign", INSTAGRAM_URL)
-        st.caption("Team-supplied campaign link. Campaign outcomes still require evidence.")
+    return fig
+
+
+def payback_chart(annual_savings: float, cost: float, years: int) -> go.Figure:
+    """Line chart: cumulative savings vs the upfront installation cost."""
+    year_list = list(range(years + 1))
+    savings = cumulative_savings(annual_savings, years)
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=year_list, y=savings, mode="lines+markers", name="Cumulative savings",
+        line=dict(color=GREEN, width=3),
+    ))
+    fig.add_trace(go.Scatter(
+        x=year_list, y=[cost] * len(year_list), mode="lines", name="Upfront cost",
+        line=dict(color="#CA8A04", width=3, dash="dash"),
+    ))
+    fig.update_layout(
+        title=f"Cumulative savings vs installation cost ({years} years)",
+        xaxis_title="Year", yaxis_title="RM",
+        height=380, margin=dict(t=50, b=30, l=10, r=10),
+        plot_bgcolor="white",
+        legend=dict(orientation="h", yanchor="bottom", y=-0.35, x=0),
+    )
+    return fig
+
+
+def instagram_button() -> None:
+    """Show the Instagram link only when a real URL has been added in content.py."""
+    if content.INSTAGRAM_URL:
+        st.link_button("📸 Visit Our Instagram Campaign", content.INSTAGRAM_URL)
     else:
-        st.button("Visit Our Instagram Campaign", disabled=True, key="instagram_placeholder")
-        st.caption("Placeholder · The team's real Instagram campaign URL has not been supplied.")
-    st.info(
-        "Share one idea: “Explore a solar scenario. Learn about clean energy access. "
-        "Try one electricity-saving habit today.” After deployment, add the real app "
-        "URL to your Instagram bio or a QR code."
-    )
+        st.button("📸 Visit Our Instagram Campaign", disabled=True,
+                  help="Link not added yet")
+        st.caption("Instagram link coming soon — the team will add the real campaign URL.")
 
 
+# ---------------------------------------------------------------------------
+# 3. Pages
+# ---------------------------------------------------------------------------
 def home_page() -> None:
-    illustration = (ROOT / "assets" / "solar-neighborhood.svg").read_text(encoding="utf-8")
-    st.html(
-        '<section class="hero"><div><span class="pill">☀ &nbsp; Small choices. Brighter futures.</span>'
-        '<h1>A little sunshine.<br><em>A smarter energy future.</em></h1>'
-        '<p>Get curious about rooftop solar, explore what savings could look like, '
-        'and discover how clean energy can reach more communities.</p></div>'
-        f'<div>{illustration}</div></section>'
+    st.markdown(
+        """
+        <div class="hero">
+          <span class="tag">SDG 7 · Affordable and Clean Energy</span>
+          <h1>☀️ SolarWise</h1>
+          <p>A simple tool to explore how rooftop solar could lower your electricity bill,
+          learn about clean energy for remote communities, and pick up everyday
+          energy-saving habits.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
-    left, right = st.columns(2)
-    with left:
-        st.button("Explore your solar savings →", type="primary", width="stretch",
-                  on_click=navigate, args=("Solar Calculator",))
-    with right:
-        st.button("Discover clean energy →", width="stretch",
-                  on_click=navigate, args=("Clean Energy Education",))
-    st.caption("Built for learning · Malaysian Ringgit scenarios · No account needed")
 
-    st.subheader("Better energy starts with understanding.")
-    st.html(
-        '<div class="feature-grid">'
-        '<article class="feature"><div class="number">01</div><h3>Picture the possibilities</h3>'
-        '<p>Change a bill-reduction assumption and see the effect on savings and simple payback.</p></article>'
-        '<article class="feature"><div class="number">02</div><h3>Look beyond your rooftop</h3>'
-        '<p>Explore solar home systems, community mini-grids and other options for remote communities.</p></article>'
-        '<article class="feature"><div class="number">03</div><h3>Make everyday energy count</h3>'
-        '<p>Build practical electricity-saving habits and check your understanding with a five-question quiz.</p></article></div>'
+    c1, c2 = st.columns(2)
+    with c1:
+        st.page_link(calc_pg, label="Try the Solar Calculator →", icon="🧮")
+    with c2:
+        st.page_link(edu_pg, label="Learn about clean energy →", icon="📘")
+
+    st.subheader("What you can do here")
+    cols = st.columns(3)
+    with cols[0]:
+        card("🧮", "Estimate savings", "Enter your bill and an assumed reduction to see "
+             "estimated savings and a simple payback period.")
+    with cols[1]:
+        card("📘", "Learn the basics", "How solar works, what affects cost, and options "
+             "for communities far from the grid.")
+    with cols[2]:
+        card("❓", "Test yourself", "A quick 5-question quiz on SDG 7, solar power "
+             "and saving electricity.")
+
+    st.subheader("Our campaign goals")
+    cols = st.columns(3)
+    for col, goal in zip(cols, content.CAMPAIGN_GOALS):
+        with col:
+            card(goal["icon"], goal["title"], goal["text"], f"📍 {goal['where']}")
+
+    st.divider()
+    st.subheader("📸 Part of our SDG 7 Instagram awareness campaign")
+    st.write(
+        "SolarWise is the interactive companion to our Instagram posts. Posts share short "
+        "facts and tips; this site lets you try the numbers yourself and learn more."
     )
-    sdg_banner(
-        "Affordable and clean energy, for everyone.",
-        "SDG 7 brings together access to reliable energy, renewable energy and energy efficiency. "
-        "SolarWise connects those ideas to decisions at home and in the community.",
-    )
-    source_note("sdg")
-    st.html(
-        '<aside class="callout"><strong>A scenario, with the assumptions in view.</strong> '
-        'Our calculator explores a percentage you choose. It does not predict solar output, '
-        'apply an official tariff or guarantee savings.</aside>'
-    )
-    campaign_section()
-
-
-def remember_scenario(name: str) -> None:
-    st.session_state["scenario_inputs"][name] = st.session_state[f"_input_{name}"]
-
-
-def reset_scenario() -> None:
-    defaults = {"bill": 200.0, "cost": 12000.0, "reduction": 50}
-    st.session_state["scenario_inputs"] = defaults.copy()
-    for name, value in defaults.items():
-        st.session_state[f"_input_{name}"] = value
+    st.info("**Share it:** Know someone with a high electricity bill? Send them SolarWise "
+            "and ask them to try the calculator. 🌱")
+    instagram_button()
 
 
 def calculator_page() -> None:
-    page_heading(
-        "Explore a possibility", "What could solar savings look like?",
-        "Adjust three inputs to explore an educational scenario. Every result follows "
-        "your hypothetical bill-reduction assumption; no solar output is predicted.",
-    )
-    st.session_state.setdefault("scenario_inputs", {"bill": 200.0, "cost": 12000.0, "reduction": 50})
-    for name, value in st.session_state["scenario_inputs"].items():
-        st.session_state.setdefault(f"_input_{name}", value)
+    st.title("🧮 Solar Savings Calculator")
+    st.write("Explore a **what-if scenario**: if rooftop solar reduced your bill by a certain "
+             "percentage, what might you save?")
+    st.warning("**Educational estimate only.** This is not a quote, a system design or a "
+               "guarantee of savings. See the assumptions below the results.", icon="⚠️")
 
-    inputs, results = st.columns([1, 1.9], gap="large")
-    with inputs:
-        with st.container(border=True):
-            st.subheader("Your scenario")
-            bill = st.number_input(
-                "Monthly electricity bill (RM)", min_value=0.0, max_value=MAX_MONTHLY_BILL,
-                step=10.0, format="%.2f", key="_input_bill",
-                on_change=remember_scenario, args=("bill",),
-                help="Your current bill, entered by you. This app does not look up a tariff.",
-            )
-            cost = st.number_input(
-                "Estimated installation cost (RM)", min_value=0.0, max_value=MAX_INSTALLATION_COST,
-                step=500.0, format="%.2f", key="_input_cost",
-                on_change=remember_scenario, args=("cost",),
-                help="Your own scenario input. The default is not a verified market quotation.",
-            )
-            reduction = st.slider(
-                "Hypothetical bill reduction (%)", min_value=0, max_value=100, step=1,
-                key="_input_reduction", on_change=remember_scenario, args=("reduction",),
-                help="User-controlled assumption, not an engineering estimate or guaranteed reduction.",
-            )
-            st.caption("You control this assumption. 50% is an example, not a verified solar saving.")
-            st.button("Reset to example", on_click=reset_scenario, width="stretch")
-            st.caption(
-                "Educational input limits: bill RM0–100,000/month; installation RM0–10,000,000. "
-                "These guardrails are not market-price estimates."
-            )
-    try:
-        scenario = calculate_solar_savings(bill, cost, reduction)
-    except ValueError as error:
-        st.error(str(error))
+    st.subheader("1. Your inputs")
+    c1, c2 = st.columns(2)
+    with c1:
+        bill = st.number_input("Monthly electricity bill (RM)", min_value=0.0,
+                               max_value=100_000.0, value=200.0, step=10.0,
+                               help="Your average monthly bill in Malaysian Ringgit.")
+    with c2:
+        cost = st.number_input("Estimated solar installation cost (RM)", min_value=0.0,
+                               max_value=5_000_000.0, value=12_000.0, step=500.0,
+                               help="An estimate or a quote you received. Ask installers for real prices.")
+    reduction = st.slider(
+        "Assumed reduction in monthly bill (%) — hypothetical assumption you choose",
+        min_value=0, max_value=100, value=50, step=1,
+        help="This is NOT calculated from real solar output. Change it to test different scenarios.",
+    )
+
+    errors = validate_inputs(bill, cost, reduction)
+    if errors:
+        for e in errors:
+            st.error(e)
         return
 
-    with results:
-        st.subheader("Your scenario at a glance")
-        row = st.columns(3)
-        row[0].metric("Current monthly bill", money(scenario.monthly_bill), border=True)
-        row[1].metric("Monthly bill after solar", money(scenario.new_monthly_bill), border=True)
-        row[2].metric("Monthly savings", money(scenario.monthly_savings), border=True)
-        row = st.columns(3)
-        row[0].metric("Annual savings", money(scenario.annual_savings), border=True)
-        row[1].metric("Upfront cost", money(scenario.installation_cost), border=True)
-        payback = scenario.simple_payback_years
-        payback_label = "N/A" if payback is None else (f"{payback:,.2f} years" if payback >= 0.01 or payback == 0 else "< 0.01 years")
-        row[2].metric("Simple payback", payback_label, border=True)
-        st.info(
-            f"Assumptions: {money(bill)}/month starting bill · {money(cost)} upfront · "
-            f"{reduction}% user-assumed bill reduction · constant savings for {HORIZON_YEARS} years. "
-            "These are hypothetical inputs, not verified prices or performance."
+    r = calculate_savings(bill, cost, reduction)
+
+    st.subheader("2. Estimated results")
+    m = st.columns(5)
+    m[0].metric("Current bill / month", rm(r.monthly_bill))
+    m[1].metric("Bill after solar / month", rm(r.new_monthly_bill))
+    m[2].metric("Savings / month", rm(r.monthly_savings))
+    m[3].metric("Savings / year", rm(r.annual_savings))
+    m[4].metric("Simple payback", format_payback(r.payback_years))
+
+    # Friendly messages for edge cases
+    if r.payback_years is None:
+        st.info("With 0% reduction there are no savings, so a payback period cannot be "
+                "calculated. Try moving the slider.")
+    elif cost == 0:
+        st.info("You entered RM0 for installation cost, so payback is immediate. "
+                "Real systems have an upfront cost — try entering a quote.")
+    elif r.payback_years > 25:
+        st.warning("In this scenario the payback is longer than 25 years, which may be "
+                   "longer than the expected life of the equipment.")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.plotly_chart(bill_chart(r.monthly_bill, r.new_monthly_bill), width="stretch")
+    with c2:
+        st.plotly_chart(payback_chart(r.annual_savings, r.installation_cost, DEFAULT_YEARS),
+                        width="stretch")
+    if r.payback_years and r.payback_years <= DEFAULT_YEARS:
+        st.caption(f"The green line crosses the dashed cost line at about year "
+                   f"{r.payback_years:.1f} — that is the simple payback point.")
+
+    st.subheader("3. Assumptions used")
+    a1, a2 = st.columns(2)
+    with a1:
+        st.markdown(
+            f"- Bill reduction: **{reduction}%** (your hypothetical choice)\n"
+            f"- Monthly bill: **{rm(bill)}**, same every month\n"
+            f"- Installation cost: **{rm(cost)}**, paid upfront\n"
+            f"- Savings stay the same every year for {DEFAULT_YEARS} years"
         )
-        if scenario.annual_savings == 0:
-            st.warning("No savings in this scenario. Simple payback is not applicable, including when cost is zero.")
-        elif payback is None:
-            st.warning("The savings are too small to express a finite payback. Try a larger scenario input.")
-        elif cost == 0:
-            st.info("A zero-cost input gives an arithmetic payback of 0 years. It does not imply a free installation is available.")
-        elif payback > HORIZON_YEARS:
-            st.warning("Simple payback falls beyond the 20-year chart. The chart does not imply a system lifetime or warranty.")
-
-    st.divider()
-    st.subheader("A smaller bill, under your assumption")
-    st.plotly_chart(monthly_bill_chart(scenario), width="stretch", config={"displaylogo": False, "scrollZoom": False})
-    st.caption(f"Text alternative: current bill {money(bill)}/month; assumed bill after solar {money(scenario.new_monthly_bill)}/month.")
-    st.subheader("Watch the scenario add up")
-    st.write("Compare cumulative gross savings with the one-time upfront cost over 20 years.")
-    st.plotly_chart(cumulative_savings_chart(scenario), width="stretch", config={"displaylogo": False, "scrollZoom": False})
-    st.caption(
-        f"At year 20: {money(scenario.annual_savings * HORIZON_YEARS)} cumulative gross savings, "
-        f"versus {money(cost)} upfront cost. Gross savings start at zero and do not deduct the installation cost. "
-        "The intersection, when present, is simple payback."
-    )
-    with st.expander("View the chart values as a table"):
-        st.dataframe(
-            {"Year": list(range(HORIZON_YEARS + 1)),
-             "Cumulative gross savings (RM)": scenario.cumulative_savings(),
-             "Upfront installation cost (RM)": [cost] * (HORIZON_YEARS + 1)},
-            hide_index=True, width="stretch",
+    with a2:
+        st.markdown(
+            "- No official tariff rates or incentives included\n"
+            "- No maintenance, battery, financing or inverter replacement costs\n"
+            "- No panel degradation\n"
+            "- Simple payback ≠ full financial feasibility analysis"
         )
-    st.warning("Educational scenario only. " + LIMITATIONS)
-    sdg_banner(
-        "Explore savings. Think about access. Use energy wisely.",
-        "A household scenario is one part of SDG 7. Affordable energy for remote communities "
-        "and efficient electricity use matter alongside rooftop solar.",
-    )
-    st.button("Learn how clean energy works →", on_click=navigate, args=("Clean Energy Education",))
+    with st.expander("What affects real results?"):
+        st.write("Malaysian electricity tariff structure, how much and when you use "
+                 "electricity, location and shading, system size, actual solar generation, "
+                 "self-consumption, installation cost, maintenance, equipment degradation, "
+                 "and the rules or incentives that apply at the time. Always get advice and "
+                 "quotes from registered installers and check official sources.")
 
-
-def remember_answer(index: int) -> None:
-    st.session_state["quiz_answers"][index] = st.session_state[f"_quiz_{index}"]
-
-
-def reset_quiz() -> None:
-    st.session_state["quiz_answers"] = {}
-    for index in range(len(QUIZ)):
-        st.session_state.pop(f"_quiz_{index}", None)
-
-
-def quiz_section() -> None:
-    st.subheader("Five questions. A little more energy know-how.")
-    st.write("Choose an answer for immediate feedback. You can change your choices as you learn.")
-    answers = st.session_state.setdefault("quiz_answers", {})
-    completed = len(answers)
-    st.progress(completed / len(QUIZ), text=f"{completed} of {len(QUIZ)} answered")
-    for index, question in enumerate(QUIZ):
-        key = f"_quiz_{index}"
-        st.session_state.setdefault(key, answers.get(index))
-        with st.container(border=True):
-            selection = st.radio(
-                f"{index + 1}. {question['question']}", question["options"], index=None,
-                key=key, on_change=remember_answer, args=(index,),
-            )
-            if selection is not None:
-                correct_answer = question["options"][question["correct"]]
-                if selection == correct_answer:
-                    st.success("Correct! " + question["explanation"])
-                else:
-                    st.info(f"The correct answer is: {correct_answer}. {question['explanation']}")
-                if question["source"]:
-                    source_note(question["source"])
-    if completed == len(QUIZ):
-        score = sum(answers[i] == q["options"][q["correct"]] for i, q in enumerate(QUIZ))
-        st.success(f"Final score: {score} / {len(QUIZ)}. Keep exploring and share one thing you learned.")
-    else:
-        st.caption("Answer all five questions to see your final score.")
-    st.button("Try the quiz again", on_click=reset_quiz)
+    st.success("🌍 **Link to SDG 7:** Every kWh produced on your roof is renewable "
+               "electricity, supporting SDG 7's aim to increase the share of renewables. "
+               "Pairing solar with energy-saving habits makes the impact even bigger.")
 
 
 def education_page() -> None:
-    page_heading(
-        "The clean energy learning hub", "Understand the energy behind everyday life.",
-        "From your rooftop to a remote community: explore the options, their limits, "
-        "and the choices you can make today.",
-    )
-    sdg_banner(
-        "What is SDG 7?",
-        "The United Nations goal is access to affordable, reliable, sustainable and modern energy for all. "
-        "Energy enables activities such as studying, healthcare and livelihoods. Access, renewables "
-        "and efficiency all belong in the conversation.",
-    )
-    source_note("sdg")
-    tabs = st.tabs(["Solar at home", "Energy for everyone", "Everyday actions", "Myth or fact?", "Quick quiz"])
+    st.title("📘 Clean Energy Education")
+    st.write("Short, simple explanations. Pick a topic below.")
+
+    tabs = st.tabs(["SDG 7", "Rooftop solar", "Costs & savings",
+                    "Remote communities", "Saving habits", "Myths vs facts", "References"])
+
     with tabs[0]:
-        st.subheader("From sunlight to your socket")
-        steps = "".join(
-            f'<article class="step"><span>{number}</span><h3>{escape(title)}</h3><p>{escape(text)}</p></article>'
-            for number, title, text in SOLAR_STEPS
-        )
-        st.html(f'<div class="step-grid">{steps}</div>')
-        source_note("pv", "design")
-        left, right = st.columns(2, gap="large")
-        with left:
-            st.subheader("Why consider rooftop solar?")
-            for benefit in BENEFITS:
-                st.markdown(f"- {benefit}")
-        with right:
-            st.subheader("What should you plan around?")
-            for limitation in SOLAR_LIMITS:
-                st.markdown(f"- {limitation}")
-        source_note("design", "grid")
-        st.subheader("What influences costs and savings?")
-        for title, description in COST_FACTORS.items():
-            with st.expander(title):
-                st.write(description)
-        st.caption("Planning questions, not a price guide. Obtain a site assessment and an itemised quotation from a qualified installer.")
-        st.button("Try your own bill-reduction scenario →", on_click=navigate, args=("Solar Calculator",))
+        s = content.SDG7
+        st.subheader(f"{s['icon']} {s['title']}")
+        st.write(s["intro"])
+        for p in s["points"]:
+            st.markdown(f"- {p}")
+
     with tabs[1]:
-        st.subheader("Clean energy beyond the city")
-        st.write(
-            "Where extending the main grid is difficult, local systems can offer another route "
-            "to electricity access. Suitability depends on resources, demand, affordability and "
-            "the ability to operate and maintain the system. Communities should help shape the solution."
-        )
-        for number, title, subtitle, description, planning in COMMUNITY_SOLUTIONS:
-            with st.container(border=True):
-                st.caption(f"{number} / {subtitle}")
-                st.subheader(title)
-                st.write(description)
-                st.info(planning)
-        source_note("community", "minigrid", "hydro")
-        st.subheader("And what about wind?")
-        st.write(
-            "Wind turbines turn moving air into electricity. A suitable wind resource, space, "
-            "siting and maintenance access are important. A windy impression at street level "
-            "is not a substitute for a proper site assessment."
-        )
-        source_note("wind")
-        st.caption("These are general technology introductions. Overseas examples and guidance do not establish Malaysian regulatory approval or local project feasibility.")
+        s = content.HOW_SOLAR_WORKS
+        st.subheader(f"{s['icon']} {s['title']}")
+        cols = st.columns(4)
+        for i, (col, (title, text)) in enumerate(zip(cols, s["steps"]), start=1):
+            with col:
+                st.markdown(f'<div class="card"><span class="step-num">{i}</span>'
+                            f"<h3>{title}</h3><p>{text}</p></div>", unsafe_allow_html=True)
+        st.write("")
+        st.info(f"**Simple analogy:** {s['analogy']}")
+        b, l = st.columns(2)
+        with b:
+            st.markdown("#### ✅ Benefits")
+            for x in content.BENEFITS:
+                st.markdown(f"- {x}")
+        with l:
+            st.markdown("#### ⚠️ Limitations")
+            for x in content.LIMITATIONS:
+                st.markdown(f"- {x}")
+
     with tabs[2]:
-        st.subheader("Start with the electricity you already use")
-        st.write("Renewable energy and responsible consumption work together. Choose one practical habit to try this week.")
-        for title, description in ENERGY_HABITS:
-            with st.container(border=True):
-                st.markdown(f"**{title}**")
-                st.write(description)
-        source_note("habits")
-        st.info("Your small action: tell a friend which habit you will try and why. Changes in a bill alone do not prove savings from that habit; weather, occupancy and tariffs can also change.")
+        st.subheader("💰 What influences cost and savings?")
+        cols = st.columns(2)
+        for i, (title, text) in enumerate(content.COST_FACTORS):
+            with cols[i % 2]:
+                st.markdown(f"**{title}** — {text}")
+        st.page_link(calc_pg, label="Try your own scenario in the calculator →", icon="🧮")
+
     with tabs[3]:
-        st.subheader("Let's clear up a few common ideas")
-        for myth, fact, source in MYTHS:
-            with st.expander(f"Myth: {myth}", expanded=True):
-                st.markdown(f"**Fact:** {fact}")
-                source_note(source)
+        st.subheader("🏝️ Clean energy for remote communities")
+        st.write("Some villages and islands are far from the national grid. Building long "
+                 "power lines can be very expensive, so local clean-energy systems can help.")
+        cols = st.columns(2)
+        for i, item in enumerate(content.REMOTE_SOLUTIONS):
+            with cols[i % 2]:
+                card(item["icon"], item["title"], item["text"], f"Best for: {item['best_for']}")
+                st.write("")
+
     with tabs[4]:
-        quiz_section()
+        st.subheader("💡 Practical electricity-saving habits")
+        st.write("The cheapest electricity is the electricity you don't use.")
+        cols = st.columns(2)
+        for i, (icon, tip) in enumerate(content.SAVING_HABITS):
+            with cols[i % 2]:
+                st.markdown(f"{icon} {tip}")
+
+    with tabs[5]:
+        st.subheader("🤔 Common solar myths vs facts")
+        for myth, fact in content.MYTHS:
+            with st.container(border=True):
+                st.markdown(f"❌ **Myth:** {myth}")
+                st.markdown(f"✅ **Fact:** {fact}")
+
+    with tabs[6]:
+        st.subheader("📚 References for verification")
+        st.write("Check current facts, tariffs and incentives against these official "
+                 "sources. Items marked *(verify)* on this site should be confirmed.")
+        for name, url in content.REFERENCES:
+            st.markdown(f"- **{name}** — {url}")
+
+    st.page_link(quiz_pg, label="Ready? Take the 5-question quiz →", icon="❓")
+
+
+def quiz_page() -> None:
+    st.title("❓ Clean Energy Quiz")
+    st.write("Five quick questions. Pick an answer to see instant feedback.")
+
+    score = 0
+    answered = 0
+    for i, q in enumerate(content.QUIZ):
+        with st.container(border=True):
+            choice = st.radio(f"**Q{i + 1}. {q['question']}**", q["options"],
+                              index=None, key=f"q{i}")
+            if choice is not None:
+                answered += 1
+                if q["options"].index(choice) == q["answer"]:
+                    score += 1
+                    st.success(f"✅ Correct! {q['explanation']}")
+                else:
+                    st.error(f"❌ Not quite. The answer is **{q['options'][q['answer']]}**. "
+                             f"{q['explanation']}")
+
+    st.progress(answered / len(content.QUIZ), text=f"Answered {answered} of {len(content.QUIZ)}")
+    if answered == len(content.QUIZ):
+        st.subheader(f"🎉 Your score: {score} / {len(content.QUIZ)}")
+        if score == len(content.QUIZ):
+            st.balloons()
+        st.write("Share your score on Instagram and challenge a friend!")
+
+    if st.button("🔄 Restart quiz"):
+        for i in range(len(content.QUIZ)):
+            st.session_state.pop(f"q{i}", None)
+        st.rerun()
 
 
 def about_page() -> None:
-    page_heading(
-        "About / Methodology", "Clear purpose. Transparent assumptions.",
-        "SolarWise — Solar Savings & Awareness Tool is a university Project Management "
-        "educational project supporting SDG 7: Affordable and Clean Energy.",
-    )
-    st.subheader("Who this is for")
-    st.write("University students, young adults and households curious about solar, clean energy access and responsible electricity consumption.")
-    st.subheader("Three campaign goals, one learning tool")
-    st.markdown(
-        "1. **Explore rooftop solar adoption:** understand how it works and examine hypothetical costs, savings and payback.\n"
-        "2. **Raise awareness of remote-community solutions:** introduce solar home systems, mini-grids and micro-hydro.\n"
-        "3. **Encourage responsible consumption:** share practical electricity-saving habits that can reduce unnecessary grid demand."
-    )
+    st.title("ℹ️ About & Methodology")
+
+    st.subheader("Project")
+    st.write("**SolarWise – Solar Savings & Awareness Tool** is a university Project "
+             "Management assignment supporting **SDG 7: Affordable and Clean Energy**. "
+             "It is the interactive part of our Instagram awareness campaign.")
+    st.write("**Intended users:** university students, young adults and households.")
+
+    st.subheader("How SolarWise supports the three campaign goals")
+    for g in content.CAMPAIGN_GOALS:
+        st.markdown(f"- {g['icon']} **{g['title']}** — {g['text']} *(Section: {g['where']})*")
+
     st.subheader("How the calculator works")
-    st.write("Let B be the current monthly bill in RM, C the upfront installation cost in RM, and r your hypothetical reduction percentage from 0 to 100.")
-    st.latex(r"\text{Monthly savings} = B \times \frac{r}{100}")
-    st.latex(r"\text{New monthly bill} = B - \text{Monthly savings}")
-    st.latex(r"\text{Annual savings} = 12 \times \text{Monthly savings}")
-    st.latex(r"\text{Simple payback (years)} = \frac{C}{\text{Annual savings}}\quad\text{if annual savings} > 0")
-    st.latex(r"\text{Cumulative gross savings at year }t = t \times \text{Annual savings}")
-    st.write(
-        "With a RM200 monthly bill, RM12,000 upfront cost and a user-assumed 50% reduction: "
-        "monthly savings are RM100, the new bill is RM100, annual savings are RM1,200, "
-        "and simple payback is 10 years. These defaults are illustrative, not market evidence."
+    st.write("You enter three numbers. The tool applies these simple formulas:")
+    st.markdown(
+        """
+        <div class="formula">
+        monthly_savings &nbsp;&nbsp;= monthly_bill × reduction_percentage ÷ 100<br>
+        new_monthly_bill &nbsp;= monthly_bill − monthly_savings<br>
+        annual_savings &nbsp;&nbsp;&nbsp;= monthly_savings × 12<br>
+        payback_years &nbsp;&nbsp;&nbsp;&nbsp;= installation_cost ÷ annual_savings
+        &nbsp;(only if annual_savings &gt; 0, otherwise "not applicable")<br>
+        cumulative_savings(year n) = annual_savings × n
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
-    st.write(
-        "Zero savings gives no applicable payback. Zero installation cost with positive "
-        "savings gives an arithmetic payback of 0 years. The cost line is a constant reference, "
-        "and the savings line shows gross savings rather than net profit. Currency is rounded "
-        "only for display; the calculations use unrounded values."
-    )
+    st.write("")
+    st.markdown("**Worked example (default values):** RM200 bill × 50% = **RM100** saved per "
+                "month → RM100 × 12 = **RM1,200** per year → RM12,000 ÷ RM1,200 = "
+                "**10 years** simple payback.")
+
     st.subheader("Assumptions and limitations")
-    st.warning(LIMITATIONS)
-    st.write(
-        "This is not a system-sizing tool, a generation forecast, a tariff calculator, "
-        "an installer quotation or a guarantee. It does not calculate exported-energy credits, "
-        "emissions avoided or a full investment return. The 20-year display is a comparison "
-        "window, not an equipment lifetime claim."
-    )
-    st.caption(
-        "Validation: only finite numeric inputs are accepted; negative values are rejected. "
-        "The bill is capped at RM100,000/month, cost at RM10,000,000, and reduction at 100%. "
-        "These are educational interface limits. Extremely small amounts can round to RM0.00; "
-        "an unrepresentable finite payback is shown as N/A."
-    )
-    st.subheader("Evidence still to be added by the project team")
-    with st.container(border=True):
-        st.markdown("**Expert interview findings — placeholder / not yet supplied**")
-        st.write("Add the expert's verified role and name with permission, interview date, questions, findings and limitations. No interview or expert endorsement is claimed.")
-    with st.container(border=True):
-        st.markdown("**Changes after expert feedback — placeholder / not yet supplied**")
-        st.write("Record each specific suggestion, the corresponding change, its date and evidence of verification. Do not describe planned changes as completed results.")
-    with st.container(border=True):
-        st.markdown("**Instagram campaign URL and evidence — placeholder / not yet supplied**")
-        st.write("Add the actual campaign URL, published app URL and dated evidence of bio links or posts. Campaign reach, engagement and impact must be supported by real evidence.")
-    campaign_section()
-    st.subheader("References and source scope")
-    st.write(
-        f"General educational references reviewed on {SOURCE_REVIEW_DATE}. These sources "
-        "support the technology and SDG introductions; they do not verify the calculator's "
-        "example prices or reductions, Malaysian tariffs, incentives or project outcomes. "
-        "Recheck relevant sources before the public launch."
-    )
-    for title, url in SOURCES.values():
-        st.markdown(f"**{title}**  \n{url}")
-    st.subheader("Privacy and sharing")
-    st.write(
-        "No login, database, external analytics scripts or tracking parameters are added by this project. "
-        "Inputs and quiz answers are held in the current Streamlit session; this app does not "
-        "save them to a database or file. A deployed Streamlit server processes the inputs, "
-        "and the hosting provider may keep normal operational logs."
-    )
+    for x in content.LIMITATIONS_TEXT:
+        st.markdown(f"- {x}")
+
+    st.subheader("Expert interview findings")
+    st.write(content.EXPERT_INTRO)
+    for x in content.EXPERT_FINDINGS:
+        st.markdown(f"- {x}")
+    st.subheader("Changes made after expert feedback")
+    for x in content.EXPERT_CHANGES:
+        st.markdown(f"- {x}")
+
+    st.subheader("Instagram campaign")
+    if content.INSTAGRAM_URL:
+        st.write(f"Campaign URL: {content.INSTAGRAM_URL}")
+    else:
+        st.write("The link to our Instagram campaign account will appear here.")
+    st.write("")
+    instagram_button()
 
 
-def main() -> None:
-    st.html(f"<style>{(ROOT / 'assets' / 'style.css').read_text(encoding='utf-8')}</style>")
-    st.html(
-        '<header class="brand"><div class="wordmark"><span class="brand-sun" aria-hidden="true">☼</span>'
-        'SolarWise<span style="color:#72905f">.</span></div>'
-        '<span class="brand-caption">A brighter future starts with us</span></header>'
-    )
-    page = st.radio("Main navigation", PAGES, horizontal=True, key="page", label_visibility="collapsed")
-    st.divider()
-    {"Home": home_page, "Solar Calculator": calculator_page,
-     "Clean Energy Education": education_page, "About / Methodology": about_page}[page]()
-    st.html(
-        '<footer class="footer"><span><strong>SolarWise.</strong> &nbsp; Solar Savings &amp; Awareness Tool</span>'
-        '<span>A university SDG 7 project · Educational scenarios, informed choices.</span></footer>'
-    )
+# ---------------------------------------------------------------------------
+# 4. Navigation (top menu bar, works well on phones)
+# ---------------------------------------------------------------------------
+home_pg = st.Page(home_page, title="Home", icon="🏠", default=True)
+calc_pg = st.Page(calculator_page, title="Solar Calculator", icon="🧮", url_path="calculator")
+edu_pg = st.Page(education_page, title="Clean Energy Education", icon="📘", url_path="education")
+quiz_pg = st.Page(quiz_page, title="Quiz", icon="❓", url_path="quiz")
+about_pg = st.Page(about_page, title="About & Methodology", icon="ℹ️", url_path="about")
 
+nav = st.navigation([home_pg, calc_pg, edu_pg, quiz_pg, about_pg], position="top")
+nav.run()
 
-if __name__ == "__main__":
-    main()
+st.markdown("---")
+st.caption("SolarWise · Educational tool supporting SDG 7 · Estimates only, not financial "
+           "or technical advice · No tracking, no login, no data stored.")
