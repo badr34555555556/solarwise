@@ -454,7 +454,7 @@ def about_page() -> None:
 
     st.subheader("Instagram campaign")
     if content.INSTAGRAM_URL:
-        st.write(f"Campaign URL: {content.INSTAGRAM_URL}")
+        st.write(f"Follow our campaign on Instagram: @s0larp2026 ({content.INSTAGRAM_URL})")
     else:
         st.write("The link to our Instagram campaign account will appear here.")
     st.write("")

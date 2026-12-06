@@ -13,7 +13,7 @@ Anything that needs checking against an official source is marked
 # Placeholders the team must fill in with REAL information
 # ---------------------------------------------------------------------------
 # Leave as "" until you have the real Instagram URL. The button stays inactive.
-INSTAGRAM_URL = ""
+INSTAGRAM_URL = "https://www.instagram.com/s0larp2026/"
 
 EXPERT_INTRO = (
     "The team interviewed the owner of a Malaysian solar PV installation company "
